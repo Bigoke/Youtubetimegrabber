@@ -1,0 +1,50 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Use newest youtubedl-android (yt-dlp wrapper)
+        run: |
+          V=$(curl -fsSL https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/library/maven-metadata.xml | grep -oP '(?<=<release>)[^<]+' || true)
+          echo "youtubedl-android version: ${V:-fallback}"
+          echo "YTDL=$V" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --stacktrace -PytdlVersion="$YTDL" -PversionCode=${{ github.run_number }}
+          cp app/build/outputs/apk/release/app-release.apk YTTimeGrabber.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YTTimeGrabber
+          path: YTTimeGrabber.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: YT Time Grabber 1.0.${{ github.run_number }}
+          make_latest: true
+          files: YTTimeGrabber.apk
+          body: |
+            Install on your phone: download **YTTimeGrabber.apk** below and open it.
+            Always-latest link: https://github.com/${{ github.repository }}/releases/latest/download/YTTimeGrabber.apk
