@@ -2,6 +2,7 @@ package com.bigoke.timegrabber
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,44 +16,46 @@ import java.util.UUID
 class ClipRow(start: String = "", end: String = "") {
     var start by mutableStateOf(start)
     var end by mutableStateOf(end)
+    val isEmpty get() = start.isBlank() && end.isBlank()
 }
+
+data class Preset(val name: String, val apply: (MainViewModel) -> Unit)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
 
+    var tab by mutableIntStateOf(0)
+
     var url by mutableStateOf("")
     var meta by mutableStateOf<VideoMeta?>(null)
     var loadingInfo by mutableStateOf(false)
+    var showPreview by mutableStateOf(false)
 
-    var format by mutableStateOf(Fmt.BEST)
-    var clipMode by mutableStateOf(false)
-    var precise by mutableStateOf(true)
+    var mode by mutableStateOf(Prefs.mode)
+    var vq by mutableStateOf(Prefs.vq)
+    var af by mutableStateOf(Prefs.af)
+    var precise by mutableStateOf(Prefs.precise)
+    var embedMeta by mutableStateOf(Prefs.embedMeta)
+    var fade by mutableStateOf(false)
     var playlist by mutableStateOf(false)
+    var clipMode by mutableStateOf(false)
     val clips = mutableStateListOf(ClipRow())
+    var activeClip by mutableIntStateOf(0)
 
-    var busy by mutableStateOf(false)
-    var progress by mutableStateOf(-1f)
-    var status by mutableStateOf("")
     var error by mutableStateOf<String?>(null)
-    val saved = mutableStateListOf<SavedFile>()
+    var toast by mutableStateOf<String?>(null)
+    var grabbingFrame by mutableStateOf(false)
 
-    var engineVersion by mutableStateOf<String?>(null)
-    var updating by mutableStateOf(false)
-
-    private var job: Job? = null
-    private var processId: String? = null
     private var infoJob: Job? = null
+    private var linkStart: Double? = null
 
-    init {
-        viewModelScope.launch {
-            try {
-                Engine.init(ctx)
-                engineVersion = Engine.version(ctx)
-            } catch (e: Exception) {
-                error = "Engine failed to start: ${e.message}"
-            }
-        }
-    }
+    val presets = listOf(
+        Preset("WhatsApp clip") { it.mode = Mode.VIDEO; it.vq = VQ.P720; it.clipMode = true; it.precise = true },
+        Preset("Music") { it.mode = Mode.AUDIO; it.af = AF.MP3_320; it.embedMeta = true },
+        Preset("Podcast") { it.mode = Mode.AUDIO; it.af = AF.MP3_128; it.embedMeta = true },
+        Preset("Best quality") { it.mode = Mode.VIDEO; it.vq = VQ.BEST },
+        Preset("GIF") { it.mode = Mode.GIF; it.clipMode = true; it.precise = true },
+    )
 
     val hasPlaylist get() = Regex("[?&]list=").containsMatchIn(url)
 
@@ -65,27 +68,77 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun loadInfo() {
         val u = url.trim()
         if (u.isEmpty()) return
+        linkStart = TimeUtil.fromLink(u)
         infoJob?.cancel()
         meta = null
         error = null
         loadingInfo = true
+        showPreview = false
         infoJob = viewModelScope.launch {
             try {
-                meta = Engine.fetchInfo(ctx, u)
+                val m = Engine.fetchInfo(ctx, u)
+                meta = m
+                // Shared from a specific moment → start the clip there
+                linkStart?.let { t ->
+                    val dur = m.durationSec
+                    if (dur == null || t < dur) {
+                        clipMode = true
+                        clips.clear()
+                        val end = if (dur != null) minOf(t + 30, dur) else t + 30
+                        clips.add(ClipRow(TimeUtil.format(t), TimeUtil.format(end)))
+                        activeClip = 0
+                        toast = "Clip starts at ${TimeUtil.format(t)} from the link"
+                    }
+                }
             } catch (e: Exception) {
-                error = "Couldn't read video info: ${e.message?.lines()?.lastOrNull { it.isNotBlank() } ?: e}"
+                if (e !is kotlinx.coroutines.CancellationException) {
+                    error = "Couldn't read video info: ${e.message?.lines()?.lastOrNull { it.isNotBlank() } ?: e}"
+                }
             } finally {
                 loadingInfo = false
             }
         }
     }
 
-    fun addClip() { clips.add(ClipRow()) }
-    fun removeClip(row: ClipRow) { if (clips.size > 1) clips.remove(row) }
+    fun clear() {
+        url = ""; meta = null; error = null; showPreview = false
+        clips.clear(); clips.add(ClipRow()); activeClip = 0; clipMode = mode == Mode.GIF
+    }
+
+    fun addClip() { clips.add(ClipRow()); activeClip = clips.lastIndex }
+    fun removeClip(row: ClipRow) {
+        if (clips.size > 1) clips.remove(row)
+        activeClip = activeClip.coerceIn(0, clips.lastIndex)
+    }
+
+    private fun targetRow(): ClipRow {
+        if (clips.isEmpty()) clips.add(ClipRow())
+        return clips[activeClip.coerceIn(0, clips.lastIndex)]
+    }
+
+    fun setStart(sec: Double) { clipMode = true; targetRow().start = TimeUtil.format(sec) }
+    fun setEnd(sec: Double) { clipMode = true; targetRow().end = TimeUtil.format(sec) }
+
+    fun quickLength(row: ClipRow, seconds: Int) {
+        val s = TimeUtil.parse(row.start) ?: 0.0
+        if (row.start.isBlank()) row.start = TimeUtil.format(0.0)
+        val dur = meta?.durationSec
+        val e = (s + seconds).let { if (dur != null) minOf(it, dur) else it }
+        row.end = TimeUtil.format(e)
+    }
+
+    fun useChapter(c: Chapter) {
+        clipMode = true
+        val row = if (clips.size == 1 && clips[0].isEmpty) clips[0] else ClipRow().also { clips.add(it) }
+        row.start = TimeUtil.format(c.start)
+        row.end = TimeUtil.format(c.end)
+        activeClip = clips.indexOf(row)
+        toast = "Added chapter: ${c.title}"
+    }
 
     /** Validates clip rows; returns list or an error message. */
-    private fun parsedClips(): Pair<List<Clip>?, String?> {
-        if (!clipMode) return listOf<Clip>() to null
+    fun parsedClips(): Pair<List<Clip>?, String?> {
+        if (!clipMode) return emptyList<Clip>() to null
         val duration = meta?.durationSec
         val out = mutableListOf<Clip>()
         for ((i, row) in clips.withIndex()) {
@@ -93,74 +146,87 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val s = TimeUtil.parse(row.start) ?: return null to "Clip $n: invalid start time (use e.g. 1:25)"
             val e = TimeUtil.parse(row.end) ?: return null to "Clip $n: invalid end time (use e.g. 2:10)"
             if (e <= s) return null to "Clip $n: end must be after start"
-            if (duration != null && s >= duration) return null to "Clip $n: start is past the end of the video (${TimeUtil.format(duration)})"
+            if (duration != null && s >= duration) return null to "Clip $n: start is past the end (${TimeUtil.format(duration)})"
             out += Clip(s, if (duration != null) minOf(e, duration) else e)
         }
         return out to null
     }
 
-    fun start() {
+    fun totalClipSeconds(): Double? {
+        val (c, err) = parsedClips()
+        if (err != null || c.isNullOrEmpty()) return null
+        return c.sumOf { it.length }
+    }
+
+    fun estimate(q: VQ = vq, a: AF = af): String? {
+        val m = meta ?: return null
+        return Engine.estimateBytes(m, mode, q, a, if (clipMode) totalClipSeconds() else null)?.let { Engine.human(it) }
+    }
+
+    fun enqueue(): Boolean {
         val u = url.trim()
-        if (u.isEmpty()) { error = "Paste or share a YouTube link first"; return }
+        if (u.isEmpty()) { error = "Paste or share a YouTube link first"; return false }
         val (clipList, err) = parsedClips()
-        if (err != null) { error = err; return }
+        if (err != null) { error = err; return false }
+        if (mode == Mode.GIF) {
+            if (clipList.isNullOrEmpty()) { error = "GIF needs a clip — set From and To (max 30 s)"; return false }
+            if (clipList.any { it.length > 30 }) { error = "GIF clips can be at most 30 seconds"; return false }
+        }
         error = null
-        saved.clear()
-        busy = true
-        job = viewModelScope.launch {
+        val m = meta
+        val opts = DlOptions(
+            mode = mode, vq = vq, af = af, precise = precise,
+            playlist = playlist && hasPlaylist, embedMeta = embedMeta,
+            fade = fade && mode == Mode.AUDIO, clips = clipList ?: emptyList(),
+        )
+        Repo.add(
+            DownloadJob(
+                id = UUID.randomUUID().toString(), url = u,
+                title = m?.title ?: u, thumb = m?.thumb, durationSec = m?.durationSec, opts = opts,
+            )
+        )
+        DownloadService.start(ctx)
+        // remember choices for next time
+        Prefs.mode = mode; Prefs.vq = vq; Prefs.af = af; Prefs.precise = precise; Prefs.embedMeta = embedMeta
+        toast = if (Prefs.wifiOnly) "Added to queue (Wi-Fi only is on)" else "Added to queue"
+        return true
+    }
+
+    fun grabAgain(job: DownloadJob) {
+        url = job.url
+        mode = job.opts.mode; vq = job.opts.vq; af = job.opts.af
+        clipMode = true
+        clips.clear(); clips.add(ClipRow()); activeClip = 0
+        tab = 0
+        loadInfo()
+    }
+
+    fun grabFrame(seconds: Double) {
+        val m = meta ?: return
+        if (grabbingFrame) return
+        grabbingFrame = true
+        viewModelScope.launch {
             try {
-                val jobs: List<Clip?> = if (clipList.isNullOrEmpty()) listOf(null) else clipList
-                for ((i, clip) in jobs.withIndex()) {
-                    val label = if (clip == null) "Downloading" else
-                        "Clip ${i + 1}/${jobs.size} (${TimeUtil.format(clip.start)}–${TimeUtil.format(clip.end)})"
-                    status = "$label…"
-                    progress = -1f
-                    val pid = UUID.randomUUID().toString()
-                    processId = pid
-                    val files = Engine.download(
-                        ctx, u, format, clip, precise, playlist && hasPlaylist, pid,
-                    ) { p, line ->
-                        progress = if (p > 0f) p / 100f else -1f
-                        if (line.isNotBlank()) status = "$label\n${line.trim().take(160)}"
-                    }
-                    saved.addAll(files)
-                }
-                status = "Done — saved to Downloads/YT Time Grabber"
-                progress = 1f
+                val f = Engine.grabFrame(ctx, m, seconds)
+                toast = "Saved still: ${f.name}"
             } catch (e: Exception) {
-                if (job?.isCancelled == true || e is kotlinx.coroutines.CancellationException) {
-                    status = "Cancelled"
-                } else {
-                    val msg = e.message?.lines()?.lastOrNull { it.contains("ERROR") }
-                        ?: e.message?.lines()?.lastOrNull { it.isNotBlank() } ?: e.toString()
-                    error = msg
-                    status = ""
-                }
-                progress = -1f
+                error = "Still image failed: ${e.message}"
             } finally {
-                busy = false
-                processId = null
+                grabbingFrame = false
             }
         }
     }
 
-    fun cancel() {
-        processId?.let { Engine.cancel(it) }
-        job?.cancel()
-    }
-
     fun updateEngine() {
-        if (updating) return
-        updating = true
-        viewModelScope.launch {
+        App.appScope.launch {
+            App.engineStatus.value = "Updating engine…"
             try {
                 val r = Engine.update(ctx)
-                engineVersion = Engine.version(ctx)
-                status = "yt-dlp: ${r.lowercase().replace('_', ' ')} (${engineVersion ?: "?"})"
+                Prefs.lastEngineCheck = System.currentTimeMillis()
+                App.engineVersion.value = Engine.version(ctx)
+                App.engineStatus.value = if (r.contains("ALREADY", true)) "Engine is up to date" else "Engine updated"
             } catch (e: Exception) {
-                error = "Update failed: ${e.message}"
-            } finally {
-                updating = false
+                App.engineStatus.value = "Update failed: ${e.message?.lines()?.firstOrNull()}"
             }
         }
     }

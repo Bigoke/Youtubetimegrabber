@@ -28,7 +28,17 @@ jobs:
           echo "YTDL=$V" >> "$GITHUB_ENV"
 
       - name: Build
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          SIGN_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGN_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGN_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/private.jks"
+            export SIGN_STORE_FILE="$RUNNER_TEMP/private.jks"
+            echo "Signing with private key from secrets"
+          fi
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace -PytdlVersion="$YTDL" -PversionCode=${{ github.run_number }}
           cp app/build/outputs/apk/release/app-release.apk YTTimeGrabber.apk
@@ -41,8 +51,8 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: YT Time Grabber 1.0.${{ github.run_number }}
+          tag_name: v2.0.${{ github.run_number }}
+          name: YT Time Grabber 2.0.${{ github.run_number }}
           make_latest: true
           files: YTTimeGrabber.apk
           body: |

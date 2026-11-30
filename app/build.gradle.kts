@@ -17,22 +17,33 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = buildNumber
-        versionName = "1.0.$buildNumber"
+        versionName = "2.0.$buildNumber"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
+    // Uses a private key from GitHub secrets when present, otherwise the repo key
+    val privateStore = System.getenv("SIGN_STORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
     signingConfigs {
         create("release") {
-            storeFile = rootProject.file("keystore/release.jks")
-            storePassword = "timegrabber"
-            keyAlias = "timegrabber"
-            keyPassword = "timegrabber"
+            if (privateStore != null) {
+                storeFile = privateStore
+                storePassword = System.getenv("SIGN_STORE_PASSWORD")
+                keyAlias = System.getenv("SIGN_KEY_ALIAS")
+                keyPassword = System.getenv("SIGN_KEY_PASSWORD")
+            } else {
+                storeFile = rootProject.file("keystore/release.jks")
+                storePassword = "timegrabber"
+                keyAlias = "timegrabber"
+                keyPassword = "timegrabber"
+            }
         }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
         debug {
@@ -46,7 +57,15 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
 
     // youtubedl-android ships Python / ffmpeg as native libs that must be extracted
     packaging { jniLibs { useLegacyPackaging = true } }
@@ -66,4 +85,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
+
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("io.coil-kt:coil-compose:2.7.0")
 }

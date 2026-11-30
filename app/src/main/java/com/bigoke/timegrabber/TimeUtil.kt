@@ -39,6 +39,17 @@ object TimeUtil {
         else String.format(Locale.US, "%dm%02ds", m, sec)
     }
 
+    /** Reads YouTube's start time from a link: t=85, t=85s, t=1m25s, t=1h2m3s, start=85 */
+    fun fromLink(url: String): Double? {
+        val raw = Regex("[?&#](?:t|start|time_continue)=([0-9hms.]+)").find(url)?.groupValues?.get(1) ?: return null
+        raw.toDoubleOrNull()?.let { return it.takeIf { v -> v > 0 } }
+        val m = Regex("(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+(?:\\.\\d+)?)s)?").matchEntire(raw) ?: return null
+        val h = m.groupValues[1].toDoubleOrNull() ?: 0.0
+        val mi = m.groupValues[2].toDoubleOrNull() ?: 0.0
+        val s = m.groupValues[3].toDoubleOrNull() ?: 0.0
+        return (h * 3600 + mi * 60 + s).takeIf { it > 0 }
+    }
+
     fun section(start: Double, end: Double): String =
         String.format(Locale.US, "*%.2f-%.2f", start, end)
 }
