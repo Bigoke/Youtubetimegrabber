@@ -29,6 +29,15 @@ object TimeUtil {
         else String.format(Locale.US, "%d:%02d", m, sec)
     }
 
+    /** 85.34 -> "1:25.3" — used for clip times so picks from the player keep tenths */
+    fun formatTenths(seconds: Double): String {
+        val tenthsTotal = Math.round(seconds.coerceAtLeast(0.0) * 10)
+        val whole = tenthsTotal / 10
+        val t = tenthsTotal % 10
+        val base = format(whole.toDouble())
+        return if (t == 0L) base else "$base.$t"
+    }
+
     /** 85 -> "1m25s", used in file names */
     fun tag(seconds: Double): String {
         val s = seconds.toLong().coerceAtLeast(0)

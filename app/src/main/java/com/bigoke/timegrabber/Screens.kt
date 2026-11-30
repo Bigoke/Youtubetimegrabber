@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -39,6 +40,10 @@ import java.util.Date
 @Composable
 fun GrabScreen(vm: MainViewModel, modifier: Modifier) {
     val ctx = LocalContext.current
+    val meta = vm.meta
+    // One player shared by the preview and the clip editors so they stay in sync
+    val pv: PreviewState? = if (meta != null && vm.showPreview) rememberPreview(meta) else null
+
     Column(
         modifier
             .fillMaxSize()
@@ -75,11 +80,11 @@ fun GrabScreen(vm: MainViewModel, modifier: Modifier) {
             }
         }
 
-        // ---- Info + preview ----
-        vm.meta?.let { m ->
+        // ---- Info ----
+        meta?.let { m ->
             Card(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (m.thumb != null) {
+                    if (m.thumb != null && !vm.showPreview) {
                         AsyncImage(
                             model = m.thumb, contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.width(112.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
@@ -93,9 +98,42 @@ fun GrabScreen(vm: MainViewModel, modifier: Modifier) {
                     }
                 }
             }
+
+            // ---- Preview ----
             ToggleRow("Preview & pick times", vm.showPreview) { vm.showPreview = it }
-            if (vm.showPreview) PreviewPanel(vm, m)
+            if (vm.showPreview) {
+                if (pv != null) PreviewPanel(vm, pv, m.durationSec)
+                else Hint("Preview isn't available for this video — type the times below instead.")
+            }
         }
+
+        // ---- Clips (directly under the preview) ----
+        ToggleRow("Only grab part (clip)", vm.clipMode, enabled = vm.mode != Mode.GIF) { vm.clipMode = it }
+        if (vm.clipMode) {
+            val chapters = meta?.chapters.orEmpty()
+            if (chapters.isNotEmpty()) {
+                Text("Chapters — tap to grab", style = MaterialTheme.typography.titleSmall)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    chapters.forEach { c ->
+                        SuggestionChip(
+                            onClick = { vm.useChapter(c); pv?.seek(c.start) },
+                            label = { Text("${TimeUtil.format(c.start)} ${c.title}".take(40)) },
+                        )
+                    }
+                }
+            }
+            vm.clips.forEachIndexed { i, row -> ClipEditor(vm, i, row, pv) }
+            TextButton(onClick = { vm.addClip() }) {
+                Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("Add another clip")
+            }
+            ToggleRow("Precise cut", vm.precise) { vm.precise = it }
+            Hint(
+                if (vm.precise) "Starts exactly on your time. Slightly slower."
+                else "Faster, but may start a second or two early (nearest keyframe)."
+            )
+        }
+
+        HorizontalDivider()
 
         // ---- Presets ----
         Text("Presets", style = MaterialTheme.typography.titleSmall)
@@ -133,36 +171,11 @@ fun GrabScreen(vm: MainViewModel, modifier: Modifier) {
             Mode.GIF -> Hint("Makes a 480px, 12 fps looping GIF from your clip (max 30 s). WhatsApp & most chats accept it directly.")
         }
 
-        // ---- Clips ----
-        ToggleRow("Only grab part (clip)", vm.clipMode, enabled = vm.mode != Mode.GIF) { vm.clipMode = it }
-        if (vm.clipMode) {
-            val chapters = vm.meta?.chapters.orEmpty()
-            if (chapters.isNotEmpty()) {
-                Text("Chapters — tap to grab", style = MaterialTheme.typography.titleSmall)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    chapters.forEach { c ->
-                        SuggestionChip(onClick = { vm.useChapter(c) }, label = { Text("${TimeUtil.format(c.start)} ${c.title}".take(40)) })
-                    }
-                }
-            }
-            vm.clips.forEachIndexed { i, row ->
-                ClipEditor(vm, i, row)
-            }
-            TextButton(onClick = { vm.addClip() }) {
-                Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("Add another clip")
-            }
-            ToggleRow("Precise cut", vm.precise) { vm.precise = it }
-            Hint(
-                if (vm.precise) "Starts exactly on your time. Slightly slower."
-                else "Faster, but may start a second or two early (nearest keyframe)."
-            )
-        }
-
         if (vm.hasPlaylist) ToggleRow("Download whole playlist", vm.playlist) { vm.playlist = it }
 
         // ---- Action ----
         val est = vm.estimate()
-        Button(onClick = { vm.enqueue() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+        Button(onClick = { if (vm.enqueue()) pv?.player?.pause() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             val what = when {
                 vm.mode == Mode.GIF -> "Make GIF"
                 vm.clipMode -> "Grab clip" + if (vm.clips.size > 1) "s" else ""
@@ -201,52 +214,92 @@ fun ToggleRow(label: String, checked: Boolean, enabled: Boolean = true, onChange
     }
 }
 
+/**
+ * One clip. Synced both ways with the preview:
+ *  - typing a valid time / dragging the slider jumps the video there
+ *  - "Start = now" / "End = now" copy the video's current time in
+ */
 @Composable
-fun ClipEditor(vm: MainViewModel, index: Int, row: ClipRow) {
+fun ClipEditor(vm: MainViewModel, index: Int, row: ClipRow, pv: PreviewState?) {
     val duration = vm.meta?.durationSec
     val active = vm.activeClip == index
+    val s = TimeUtil.parse(row.start)
+    val e = TimeUtil.parse(row.end)
+    val nowInside = pv != null && s != null && e != null && pv.posSec >= s && pv.posSec <= e
+
     OutlinedCard(
         Modifier.fillMaxWidth().clickable { vm.activeClip = index },
-        border = if (active) CardDefaults.outlinedCardBorder().copy(width = 2.dp) else CardDefaults.outlinedCardBorder(),
+        border = if (active) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else CardDefaults.outlinedCardBorder(),
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Clip ${index + 1}" + if (active && vm.showPreview) "  ·  preview sets this" else "",
-                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f),
-                )
+                Text("Clip ${index + 1}", style = MaterialTheme.typography.titleSmall)
+                if (s != null && e != null && e > s) {
+                    Text("  ·  length ${TimeUtil.formatTenths(e - s)}", style = MaterialTheme.typography.labelMedium)
+                }
+                if (nowInside) {
+                    Text("  ·  ▶ playing", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.weight(1f))
                 if (vm.clips.size > 1) IconButton(onClick = { vm.removeClip(row) }) { Icon(Icons.Default.Close, "Remove clip") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    value = row.start, onValueChange = { row.start = it; vm.activeClip = index },
+                    value = row.start,
+                    onValueChange = { v ->
+                        row.start = v; vm.activeClip = index
+                        if (v.contains(':') || v.length >= 2) TimeUtil.parse(v)?.let { pv?.seek(it) }
+                    },
                     label = { Text("From") }, placeholder = { Text("1:25") },
                     singleLine = true, modifier = Modifier.weight(1f),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 )
                 OutlinedTextField(
-                    value = row.end, onValueChange = { row.end = it; vm.activeClip = index },
+                    value = row.end,
+                    onValueChange = { v ->
+                        row.end = v; vm.activeClip = index
+                        if (v.contains(':') || v.length >= 2) TimeUtil.parse(v)?.let { pv?.seek(it) }
+                    },
                     label = { Text("To") }, placeholder = { Text("2:10") },
                     singleLine = true, modifier = Modifier.weight(1f),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf(15, 30, 60).forEach { s ->
-                    OutlinedButton(onClick = { vm.quickLength(row, s) }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("+${s}s") }
+
+            if (pv != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalButton(onClick = { vm.setStart(pv.posSec, row) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text("Start = ${TimeUtil.formatTenths(pv.posSec)}", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                    }
+                    FilledTonalButton(onClick = { vm.setEnd(pv.posSec, row) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text("End = ${TimeUtil.formatTenths(pv.posSec)}", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
-                val s = TimeUtil.parse(row.start); val e = TimeUtil.parse(row.end)
-                if (s != null && e != null && e > s) Text(" = ${TimeUtil.format(e - s)}", style = MaterialTheme.typography.labelMedium)
             }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                listOf(15, 30, 60).forEach { sec ->
+                    OutlinedButton(onClick = { vm.quickLength(row, sec) }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("+${sec}s") }
+                }
+                Spacer(Modifier.weight(1f))
+                if (pv != null && s != null && e != null && e > s) {
+                    TextButton(onClick = { vm.activeClip = index; pv.playRange(s, e) }) { Text("▶ Play clip") }
+                }
+            }
+
             if (duration != null && duration > 1) {
-                val s = (TimeUtil.parse(row.start) ?: 0.0).coerceIn(0.0, duration).toFloat()
-                val e = (TimeUtil.parse(row.end) ?: duration).coerceIn(0.0, duration).toFloat()
+                val sf = (s ?: 0.0).coerceIn(0.0, duration).toFloat()
+                val ef = (e ?: duration).coerceIn(0.0, duration).toFloat()
                 RangeSlider(
-                    value = minOf(s, e)..maxOf(s, e),
+                    value = minOf(sf, ef)..maxOf(sf, ef),
                     onValueChange = { r ->
                         vm.activeClip = index
-                        row.start = TimeUtil.format(r.start.toDouble())
-                        row.end = TimeUtil.format(r.endInclusive.toDouble())
+                        val oldS = TimeUtil.parse(row.start) ?: 0.0
+                        row.start = TimeUtil.formatTenths(r.start.toDouble())
+                        row.end = TimeUtil.formatTenths(r.endInclusive.toDouble())
+                        // jump the video to whichever handle moved
+                        val moved = if (kotlin.math.abs(r.start - oldS) > 0.05) r.start else r.endInclusive
+                        pv?.seek(moved.toDouble())
                     },
                     valueRange = 0f..duration.toFloat(),
                 )

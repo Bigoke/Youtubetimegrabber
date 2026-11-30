@@ -78,6 +78,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val m = Engine.fetchInfo(ctx, u)
                 meta = m
+                showPreview = true
                 // Shared from a specific moment → start the clip there
                 linkStart?.let { t ->
                     val dur = m.durationSec
@@ -116,8 +117,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return clips[activeClip.coerceIn(0, clips.lastIndex)]
     }
 
-    fun setStart(sec: Double) { clipMode = true; targetRow().start = TimeUtil.format(sec) }
-    fun setEnd(sec: Double) { clipMode = true; targetRow().end = TimeUtil.format(sec) }
+    fun setStart(sec: Double, row: ClipRow = targetRow()) {
+        clipMode = true
+        row.start = TimeUtil.formatTenths(sec)
+        activeClip = clips.indexOf(row).coerceAtLeast(0)
+        // keep the clip valid: push the end forward if it's now before the start
+        val e = TimeUtil.parse(row.end)
+        if (e == null || e <= sec) {
+            val dur = meta?.durationSec
+            row.end = TimeUtil.formatTenths(if (dur != null) minOf(sec + 10, dur) else sec + 10)
+        }
+    }
+
+    fun setEnd(sec: Double, row: ClipRow = targetRow()) {
+        clipMode = true
+        row.end = TimeUtil.formatTenths(sec)
+        activeClip = clips.indexOf(row).coerceAtLeast(0)
+        val s = TimeUtil.parse(row.start)
+        if (s == null || s >= sec) row.start = TimeUtil.formatTenths((sec - 10).coerceAtLeast(0.0))
+    }
 
     fun quickLength(row: ClipRow, seconds: Int) {
         val s = TimeUtil.parse(row.start) ?: 0.0
