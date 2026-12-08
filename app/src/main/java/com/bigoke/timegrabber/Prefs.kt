@@ -21,6 +21,22 @@ object Prefs {
         get() = sp.getBoolean("autoUpdate", true)
         set(v) = sp.edit().putBoolean("autoUpdate", v).apply()
 
+    var haptics: Boolean
+        get() = sp.getBoolean("haptics", true)
+        set(v) = sp.edit().putBoolean("haptics", v).apply()
+
+    var themeMode: ThemeMode
+        get() = runCatching { ThemeMode.valueOf(sp.getString("themeMode", ThemeMode.SYSTEM.name)!!) }.getOrDefault(ThemeMode.SYSTEM)
+        set(v) = sp.edit().putString("themeMode", v.name).apply()
+
+    var accent: String
+        get() = sp.getString("accent", "DYNAMIC")!!
+        set(v) = sp.edit().putString("accent", v).apply()
+
+    var join: Boolean
+        get() = sp.getBoolean("join", false)
+        set(v) = sp.edit().putBoolean("join", v).apply()
+
     var lastEngineCheck: Long
         get() = sp.getLong("lastEngineCheck", 0)
         set(v) = sp.edit().putLong("lastEngineCheck", v).apply()

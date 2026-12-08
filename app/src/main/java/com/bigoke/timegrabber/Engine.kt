@@ -84,7 +84,9 @@ object Engine {
 
     private fun pickAudio(meta: VideoMeta): Fm? {
         val auds = meta.formats.filter { it.hasAudio && !it.hasVideo }
-        return auds.filter { it.ext == "m4a" }.maxByOrNull { it.tbr } ?: auds.maxByOrNull { it.tbr }
+        val best = auds.maxOfOrNull { it.audioRank } ?: return null
+        val orig = auds.filter { it.audioRank == best }
+        return orig.filter { it.ext == "m4a" }.maxByOrNull { it.tbr } ?: orig.maxByOrNull { it.tbr }
     }
 
     fun estimateBytes(meta: VideoMeta, mode: Mode, vq: VQ, af: AF, seconds: Double?): Long? {
@@ -121,14 +123,14 @@ object Engine {
                 // H.264 up to 1080p plays everywhere. Above that YouTube only has VP9/AV1;
                 // we prefer VP9 (wide support) and push AV1 to last.
                 val sort = when {
-                    h != null && h <= 1080 -> "vcodec:h264,res:$h,acodec:m4a"
-                    h != null -> "res:$h,vcodec:vp9,acodec:m4a"
-                    else -> "res,vcodec:vp9,acodec:m4a"
+                    h != null && h <= 1080 -> "lang,vcodec:h264,res:$h,acodec:m4a"
+                    h != null -> "lang,res:$h,vcodec:vp9,acodec:m4a"
+                    else -> "lang,res,vcodec:vp9,acodec:m4a"
                 }
                 a += listOf("-f", "bv*+ba/b", "-S", sort, "--merge-output-format", "mp4")
             }
             Mode.AUDIO -> {
-                a += listOf("-f", "ba/b", "-x", "--audio-format", o.af.ext)
+                a += listOf("-f", "ba/b", "-S", "lang,acodec:m4a", "-x", "--audio-format", o.af.ext)
                 if (o.af.kbps != null) a += listOf("--audio-quality", "${o.af.kbps}K")
                 if (o.embedMeta) {
                     a += listOf("--embed-metadata", "--parse-metadata", "%(artist,uploader)s:%(meta_artist)s")
@@ -163,6 +165,42 @@ object Engine {
 
     class Result(val files: List<SavedFile>, val warning: String?)
 
+    /** Runs yt-dlp into [dir] (wiped first) and returns the finished files, unsaved. */
+    suspend fun downloadToDir(
+        ctx: Context,
+        url: String,
+        o: DlOptions,
+        clip: Clip?,
+        processId: String,
+        dir: File,
+        onProgress: (Float, String) -> Unit,
+    ): List<File> = withContext(Dispatchers.IO) {
+        init(ctx)
+        dir.deleteRecursively(); dir.mkdirs()
+        val suffix = if (clip != null) " [${TimeUtil.tag(clip.start)}-${TimeUtil.tag(clip.end)}]" else ""
+        val name = if (o.playlist) "%(playlist_index)03d - %(title).80B" else "%(title).90B"
+        val req = YoutubeDLRequest(url)
+        req.addCommands(buildArgs(o, clip, "${dir.absolutePath}/$name$suffix.%(ext)s"))
+        runLock.withLock {
+            YoutubeDL.getInstance().execute(req, processId) { progress, _, line -> onProgress(progress, line) }
+        }
+        val outputs = dir.walkTopDown().filter {
+            it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") &&
+                !it.name.contains(".temp.") && !it.name.endsWith(".jpg") && !it.name.endsWith(".webp")
+        }.sortedBy { it.name }.toList()
+        if (outputs.isEmpty()) throw IllegalStateException("yt-dlp finished but produced no file")
+        outputs
+    }
+
+    /** Copies finished files into the user's media folders. */
+    fun saveAll(ctx: Context, files: List<File>, mode: Mode): Result {
+        var warning: String? = null
+        if (mode == Mode.VIDEO && files.any { !hasVideoTrack(it) }) {
+            warning = "Warning: a file has no picture track — try a lower quality or update the engine"
+        }
+        return Result(files.map { save(ctx, it, mode) }, warning)
+    }
+
     suspend fun download(
         ctx: Context,
         url: String,
@@ -171,31 +209,9 @@ object Engine {
         processId: String,
         onProgress: (Float, String) -> Unit,
     ): Result = withContext(Dispatchers.IO) {
-        init(ctx)
-        val work = File(ctx.cacheDir, "dl/$processId").apply { deleteRecursively(); mkdirs() }
+        val work = File(ctx.cacheDir, "dl/$processId")
         try {
-            val suffix = if (clip != null) " [${TimeUtil.tag(clip.start)}-${TimeUtil.tag(clip.end)}]" else ""
-            val name = if (o.playlist) "%(playlist_index)03d - %(title).80B" else "%(title).90B"
-            val req = YoutubeDLRequest(url)
-            req.addCommands(buildArgs(o, clip, "${work.absolutePath}/$name$suffix.%(ext)s"))
-
-            runLock.withLock {
-                YoutubeDL.getInstance().execute(req, processId) { progress, _, line ->
-                    onProgress(progress, line)
-                }
-            }
-
-            val outputs = work.walkTopDown().filter {
-                it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") &&
-                    !it.name.contains(".temp.") && !it.name.endsWith(".jpg") && !it.name.endsWith(".webp")
-            }.toList()
-            if (outputs.isEmpty()) throw IllegalStateException("yt-dlp finished but produced no file")
-
-            var warning: String? = null
-            if (o.mode == Mode.VIDEO && outputs.any { !hasVideoTrack(it) }) {
-                warning = "Warning: a file has no picture track — try a lower quality or update the engine"
-            }
-            Result(outputs.map { save(ctx, it, o.mode) }, warning)
+            saveAll(ctx, downloadToDir(ctx, url, o, clip, processId, work, onProgress), o.mode)
         } finally {
             work.deleteRecursively()
         }
@@ -223,7 +239,7 @@ object Engine {
         else -> "application/octet-stream"
     }
 
-    private fun save(ctx: Context, file: File, mode: Mode): SavedFile {
+    fun save(ctx: Context, file: File, mode: Mode): SavedFile {
         val mime = mimeFor(file.name)
         return insert(ctx, file.name, mime, mode) { out -> file.inputStream().use { it.copyTo(out) } }
     }

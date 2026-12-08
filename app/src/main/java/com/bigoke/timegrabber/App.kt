@@ -17,6 +17,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        ThemeState.load()
         Repo.init(this)
         DownloadService.channels(this)
 

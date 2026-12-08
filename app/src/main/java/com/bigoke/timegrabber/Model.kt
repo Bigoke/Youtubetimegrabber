@@ -23,6 +23,8 @@ enum class AF(val label: String, val ext: String, val kbps: Int?) {
     M4A("M4A (original)", "m4a", null),
 }
 
+enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark"), AMOLED("AMOLED") }
+
 enum class SaveTo(val label: String) {
     MEDIA("Movies / Music / Pictures"),
     DOWNLOADS("Downloads"),
@@ -43,6 +45,8 @@ data class DlOptions(
     val embedMeta: Boolean,
     val fade: Boolean,
     val clips: List<Clip>,
+    val join: Boolean = false,
+    val keepParts: Boolean = false,
 )
 
 data class SavedFile(val name: String, val uri: String, val mime: String)
@@ -76,7 +80,11 @@ data class Fm(
     val url: String?,
     val protocol: String,
     val headers: Map<String, String>,
+    val langPref: Int = -1,
+    val note: String = "",
 ) {
+    /** YouTube marks the original-language audio; dubbed / AI-dubbed tracks rank lower. */
+    val audioRank get() = (if (note.contains("original", true)) 100 else 0) + langPref
     val hasVideo get() = vcodec != "none"
     val hasAudio get() = acodec != "none"
     val direct get() = url != null && (protocol == "https" || protocol == "http")
@@ -117,6 +125,8 @@ object Json {
                     url = f.str("url"),
                     protocol = f.str("protocol") ?: "",
                     headers = h,
+                    langPref = if (f.has("language_preference") && !f.isNull("language_preference")) f.optInt("language_preference", -1) else -1,
+                    note = f.str("format_note") ?: "",
                 )
             }
         }
@@ -149,6 +159,7 @@ object Json {
             put("mode", o.mode.name); put("vq", o.vq.name); put("af", o.af.name)
             put("precise", o.precise); put("playlist", o.playlist); put("embedMeta", o.embedMeta); put("fade", o.fade)
             put("clips", JSONArray().apply { o.clips.forEach { put(JSONArray().put(it.start).put(it.end)) } })
+            put("join", o.join); put("keepParts", o.keepParts)
         })
         put("outputs", JSONArray().apply {
             j.outputs.forEach { put(JSONObject().put("name", it.name).put("uri", it.uri).put("mime", it.mime)) }
@@ -180,6 +191,8 @@ object Json {
                 embedMeta = p.optBoolean("embedMeta", true),
                 fade = p.optBoolean("fade", false),
                 clips = clips,
+                join = p.optBoolean("join", false),
+                keepParts = p.optBoolean("keepParts", false),
             ),
             status = runCatching { Status.valueOf(o.getString("status")) }.getOrDefault(Status.FAILED),
             message = o.optString("message"),

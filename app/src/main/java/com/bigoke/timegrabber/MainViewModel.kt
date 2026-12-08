@@ -39,6 +39,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var fade by mutableStateOf(false)
     var playlist by mutableStateOf(false)
     var clipMode by mutableStateOf(false)
+    var join by mutableStateOf(Prefs.join)
+    var keepParts by mutableStateOf(false)
     val clips = mutableStateListOf(ClipRow())
     var activeClip by mutableIntStateOf(0)
 
@@ -196,6 +198,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             mode = mode, vq = vq, af = af, precise = precise,
             playlist = playlist && hasPlaylist, embedMeta = embedMeta,
             fade = fade && mode == Mode.AUDIO, clips = clipList ?: emptyList(),
+            join = join && mode != Mode.GIF && (clipList?.size ?: 0) > 1,
+            keepParts = keepParts,
         )
         Repo.add(
             DownloadJob(
@@ -205,7 +209,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
         DownloadService.start(ctx)
         // remember choices for next time
-        Prefs.mode = mode; Prefs.vq = vq; Prefs.af = af; Prefs.precise = precise; Prefs.embedMeta = embedMeta
+        Prefs.mode = mode; Prefs.vq = vq; Prefs.af = af; Prefs.precise = precise; Prefs.embedMeta = embedMeta; Prefs.join = join
         toast = if (Prefs.wifiOnly) "Added to queue (Wi-Fi only is on)" else "Added to queue"
         return true
     }

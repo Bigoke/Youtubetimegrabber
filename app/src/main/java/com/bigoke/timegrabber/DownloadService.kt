@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 
 /** Runs the queue in the foreground so downloads survive leaving the app / locking the phone. */
@@ -101,60 +102,102 @@ class DownloadService : Service() {
         Repo.update(job.id) { it.copy(status = Status.RUNNING, message = "Starting…", progress = -1f) }
 
         val clips: List<Clip?> = job.opts.clips.ifEmpty { listOf(null) }
+        val joining = job.opts.join && clips.size > 1 && job.opts.mode != Mode.GIF && !job.opts.playlist
+        val jobDir = File(cacheDir, "job/${job.id}").apply { deleteRecursively(); mkdirs() }
         val outputs = mutableListOf<SavedFile>()
+        val raw = mutableListOf<File>()
         var warning: String? = null
 
-        for ((i, clip) in clips.withIndex()) {
-            val label = if (clip == null) "" else "Clip ${i + 1}/${clips.size} "
-            var attempt = 0
-            while (true) {
-                attempt++
-                val pid = UUID.randomUUID().toString()
-                currentPid = pid
-                try {
-                    val r = Engine.download(this, job.url, job.opts, clip, pid) { p, line ->
-                        val prog = if (p > 0f) p / 100f else -1f
-                        val msg = label + line.trim().take(140)
-                        Repo.update(job.id, save = false) { it.copy(progress = prog, message = msg) }
-                        notifyProgress(job.title, msg, prog)
-                    }
-                    outputs += r.files
-                    if (r.warning != null) warning = r.warning
-                    break
-                } catch (e: Exception) {
-                    if (cancelRequested || e is CancellationException) {
-                        Repo.update(job.id) { it.copy(status = Status.CANCELLED, message = "Cancelled", outputs = outputs, progress = -1f) }
-                        finishJob(); return
-                    }
-                    val msg = errorText(e)
-                    if (attempt >= MAX_ATTEMPTS) {
-                        Repo.update(job.id) {
-                            it.copy(status = Status.FAILED, message = msg, attempts = attempt, outputs = outputs, progress = -1f)
+        try {
+            for ((i, clip) in clips.withIndex()) {
+                val label = if (clip == null) "" else "Clip ${i + 1}/${clips.size} "
+                var attempt = 0
+                while (true) {
+                    attempt++
+                    val pid = UUID.randomUUID().toString()
+                    currentPid = pid
+                    try {
+                        val onProg: (Float, String) -> Unit = { p, line ->
+                            val prog = if (p > 0f) p / 100f else -1f
+                            val msg = label + line.trim().take(140)
+                            Repo.update(job.id, save = false) { it.copy(progress = prog, message = msg) }
+                            notifyProgress(job.title, msg, prog)
                         }
-                        notifyDone(job, false, msg)
-                        finishJob(); return
-                    }
-                    val wait = 5_000L * attempt
-                    Repo.update(job.id) { it.copy(message = "${label}Retry $attempt/${MAX_ATTEMPTS - 1} in ${wait / 1000}s — $msg", progress = -1f) }
-                    delay(wait)
-                    if (cancelRequested) {
-                        Repo.update(job.id) { it.copy(status = Status.CANCELLED, message = "Cancelled", outputs = outputs) }
-                        finishJob(); return
+                        if (joining) {
+                            raw += Engine.downloadToDir(this, job.url, job.opts, clip, pid, File(jobDir, "c$i"), onProg)
+                        } else {
+                            val r = Engine.download(this, job.url, job.opts, clip, pid, onProg)
+                            outputs += r.files
+                            if (r.warning != null) warning = r.warning
+                        }
+                        break
+                    } catch (e: Exception) {
+                        if (cancelRequested || e is CancellationException) {
+                            Repo.update(job.id) { it.copy(status = Status.CANCELLED, message = "Cancelled", outputs = outputs, progress = -1f) }
+                            return
+                        }
+                        val msg = errorText(e)
+                        if (attempt >= MAX_ATTEMPTS) {
+                            Repo.update(job.id) {
+                                it.copy(status = Status.FAILED, message = msg, attempts = attempt, outputs = outputs, progress = -1f)
+                            }
+                            notifyDone(job, false, msg)
+                            return
+                        }
+                        val wait = 5_000L * attempt
+                        Repo.update(job.id) { it.copy(message = "${label}Retry $attempt/${MAX_ATTEMPTS - 1} in ${wait / 1000}s — $msg", progress = -1f) }
+                        delay(wait)
+                        if (cancelRequested) {
+                            Repo.update(job.id) { it.copy(status = Status.CANCELLED, message = "Cancelled", outputs = outputs) }
+                            return
+                        }
                     }
                 }
             }
+
+            if (joining) {
+                val ext = when (job.opts.mode) {
+                    Mode.AUDIO -> job.opts.af.ext
+                    else -> "mp4"
+                }
+                val safe = job.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80)
+                val joined = File(jobDir, "$safe [${raw.size} clips joined].$ext")
+                Repo.update(job.id) { it.copy(message = "Joining ${raw.size} clips…", progress = -1f) }
+                notifyProgress(job.title, "Joining ${raw.size} clips…", -1f, force = true)
+                try {
+                    Joiner.join(this, raw, joined, job.opts.mode == Mode.AUDIO) { p ->
+                        Repo.update(job.id, save = false) { it.copy(progress = p, message = "Joining ${raw.size} clips… ${(p * 100).toInt()}%") }
+                        notifyProgress(job.title, "Joining clips… ${(p * 100).toInt()}%", p)
+                    }
+                    val toSave = listOf(joined) + if (job.opts.keepParts) raw else emptyList()
+                    val r = Engine.saveAll(this, toSave, job.opts.mode)
+                    outputs += r.files
+                    if (r.warning != null) warning = r.warning
+                } catch (e: Exception) {
+                    if (cancelRequested || e is CancellationException) {
+                        Repo.update(job.id) { it.copy(status = Status.CANCELLED, message = "Cancelled", progress = -1f) }
+                        return
+                    }
+                    // Joining failed: still give the user their clips
+                    outputs += Engine.saveAll(this, raw, job.opts.mode).files
+                    warning = "Warning: couldn't join (${errorText(e)}) — saved the clips separately"
+                }
+            }
+
+            val where = if (Prefs.saveTo == SaveTo.DOWNLOADS) "Downloads" else when (job.opts.mode) {
+                Mode.AUDIO -> "Music"; Mode.GIF -> "Pictures"; Mode.VIDEO -> "Movies"
+            }
+            Repo.update(job.id) {
+                it.copy(
+                    status = Status.DONE, outputs = outputs, progress = 1f, finished = System.currentTimeMillis(),
+                    message = warning ?: "Saved to $where/YT Time Grabber",
+                )
+            }
+            notifyDone(job, true, warning ?: "Saved to $where/YT Time Grabber")
+        } finally {
+            jobDir.deleteRecursively()
+            finishJob()
         }
-        val where = if (Prefs.saveTo == SaveTo.DOWNLOADS) "Downloads" else when (job.opts.mode) {
-            Mode.AUDIO -> "Music"; Mode.GIF -> "Pictures"; Mode.VIDEO -> "Movies"
-        }
-        Repo.update(job.id) {
-            it.copy(
-                status = Status.DONE, outputs = outputs, progress = 1f, finished = System.currentTimeMillis(),
-                message = warning ?: "Saved to $where/YT Time Grabber",
-            )
-        }
-        notifyDone(job, true, warning ?: "Saved to $where/YT Time Grabber")
-        finishJob()
     }
 
     private fun finishJob() {
