@@ -56,13 +56,17 @@ object Engine {
     suspend fun fetchInfo(ctx: Context, url: String): VideoMeta = withContext(Dispatchers.IO) {
         init(ctx)
         val req = YoutubeDLRequest(url)
-        req.addCommands(listOf("-J", "--no-playlist", "--no-warnings"))
+        req.addCommands(listOf("-J", "--no-playlist", "--no-warnings") + cookieArgs(ctx, url))
         val resp = YoutubeDL.getInstance().execute(req)
         val text = resp.out.trim()
         val start = text.indexOf('{')
         require(start >= 0) { "No info returned" }
         Json.parseMeta(url, JSONObject(text.substring(start)))
     }
+
+    /** Uses the cookies from in-app sign-ins (Settings → Site accounts), if any. */
+    private fun cookieArgs(ctx: Context, url: String): List<String> =
+        runCatching { Sites.cookieFile(ctx, url) }.getOrNull()?.let { listOf("--cookies", it.absolutePath) } ?: emptyList()
 
     // ---------------- size estimate ----------------
 
@@ -120,7 +124,7 @@ object Engine {
         when (o.mode) {
             Mode.VIDEO -> {
                 val h = o.vq.height
-                // H.264 up to 1080p plays everywhere. Above that YouTube only has VP9/AV1;
+                // H.264 up to 1080p plays everywhere. Above that most sites only have VP9/AV1;
                 // we prefer VP9 (wide support) and push AV1 to last.
                 val sort = when {
                     h != null && h <= 1080 -> "lang,vcodec:h264,res:$h,acodec:m4a"
@@ -178,9 +182,9 @@ object Engine {
         init(ctx)
         dir.deleteRecursively(); dir.mkdirs()
         val suffix = if (clip != null) " [${TimeUtil.tag(clip.start)}-${TimeUtil.tag(clip.end)}]" else ""
-        val name = if (o.playlist) "%(playlist_index)03d - %(title).80B" else "%(title).90B"
+        val name = if (o.playlist) "%(playlist_index)03d - %(title).80B [%(id)s]" else "%(title).90B"
         val req = YoutubeDLRequest(url)
-        req.addCommands(buildArgs(o, clip, "${dir.absolutePath}/$name$suffix.%(ext)s"))
+        req.addCommands(buildArgs(o, clip, "${dir.absolutePath}/$name$suffix.%(ext)s") + cookieArgs(ctx, url))
         runLock.withLock {
             YoutubeDL.getInstance().execute(req, processId) { progress, _, line -> onProgress(progress, line) }
         }
@@ -257,7 +261,7 @@ object Engine {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/YT Time Grabber")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/Vid Time Grabber")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = resolver.insert(collection, values)
@@ -271,7 +275,7 @@ object Engine {
 
     // ---------------- still frame ----------------
 
-    /** Saves a full-resolution JPG of the frame at [seconds], straight from YouTube's stream. */
+    /** Saves a full-resolution JPG of the frame at [seconds], straight from the site's stream. */
     suspend fun grabFrame(ctx: Context, meta: VideoMeta, seconds: Double): SavedFile = withContext(Dispatchers.IO) {
         val candidates = meta.formats.filter { it.hasVideo && it.direct && it.height > 0 }
             .sortedWith(compareByDescending<Fm> { it.height }.thenByDescending { it.vcodec.startsWith("avc1") })

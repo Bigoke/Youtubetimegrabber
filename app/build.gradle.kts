@@ -17,7 +17,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = buildNumber
-        versionName = "3.0.$buildNumber"
+        versionName = "4.0.$buildNumber"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -90,6 +90,7 @@ dependencies {
 
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     implementation("androidx.media3:media3-transformer:1.5.1")
     implementation("androidx.media3:media3-effect:1.5.1")
     implementation("io.coil-kt:coil-compose:2.7.0")

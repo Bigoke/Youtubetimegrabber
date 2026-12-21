@@ -59,7 +59,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Preset("GIF") { it.mode = Mode.GIF; it.clipMode = true; it.precise = true },
     )
 
-    val hasPlaylist get() = Regex("[?&]list=").containsMatchIn(url)
+    val hasPlaylist get() = Regex("[?&]list=").containsMatchIn(url) || (meta?.count ?: 1) > 1
 
     fun onShared(text: String) {
         val found = Regex("https?://\\S+").find(text)?.value ?: return
@@ -95,7 +95,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Exception) {
                 if (e !is kotlinx.coroutines.CancellationException) {
-                    error = "Couldn't read video info: ${e.message?.lines()?.lastOrNull { it.isNotBlank() } ?: e}"
+                    val raw = e.message?.lines()?.lastOrNull { it.isNotBlank() }?.removePrefix("ERROR: ") ?: e.toString()
+                    error = "Couldn't read the video: " + Sites.explain(raw)
                 }
             } finally {
                 loadingInfo = false
@@ -185,7 +186,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun enqueue(): Boolean {
         val u = url.trim()
-        if (u.isEmpty()) { error = "Paste or share a YouTube link first"; return false }
+        if (u.isEmpty()) { error = "Paste or share a video link first"; return false }
         val (clipList, err) = parsedClips()
         if (err != null) { error = err; return false }
         if (mode == Mode.GIF) {

@@ -96,7 +96,7 @@ fun Root(vm: MainViewModel) {
                         ) { Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(52.dp)) }
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Text("YT Time Grabber", style = MaterialTheme.typography.titleLarge)
+                            Text("Vid Time Grabber", style = MaterialTheme.typography.titleLarge)
                             AnimatedContent(titles[vm.tab], transitionSpec = { (slideInVertically { it / 2 } + fadeIn()) togetherWith (slideOutVertically { -it / 2 } + fadeOut()) }, label = "sub") {
                                 Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                             }

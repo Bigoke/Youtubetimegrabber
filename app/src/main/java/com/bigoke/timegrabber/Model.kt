@@ -100,6 +100,8 @@ data class VideoMeta(
     val thumb: String?,
     val chapters: List<Chapter>,
     val formats: List<Fm>,
+    val site: String? = null,
+    val count: Int = 1,          // videos in this link (posts / threads / playlists can hold several)
 )
 
 // ---------- JSON helpers ----------
@@ -107,7 +109,17 @@ data class VideoMeta(
 private fun JSONObject.str(k: String): String? = if (!has(k) || isNull(k)) null else optString(k)
 
 object Json {
-    fun parseMeta(url: String, o: JSONObject): VideoMeta {
+    fun parseMeta(url: String, root: JSONObject): VideoMeta {
+        // Multi-video posts (Instagram carousels, X threads, playlists) come back as a playlist:
+        // show the first video and remember how many there are.
+        var o = root
+        var count = 1
+        if (root.str("_type") == "playlist") {
+            val entries = root.optJSONArray("entries")
+            count = entries?.length() ?: 0
+            val first = (0 until (entries?.length() ?: 0)).mapNotNull { entries!!.optJSONObject(it) }.firstOrNull()
+            if (first != null) o = first
+        }
         val fmts = mutableListOf<Fm>()
         o.optJSONArray("formats")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -146,6 +158,8 @@ object Json {
             thumb = o.str("thumbnail"),
             chapters = chapters.filter { it.end > it.start },
             formats = fmts,
+            site = root.str("extractor_key")?.let { k -> if (k.equals("Youtube", true) || k.startsWith("YoutubeTab", true)) "YouTube" else k },
+            count = maxOf(count, 1),
         )
     }
 

@@ -25,6 +25,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -42,13 +43,23 @@ private fun previewSource(meta: VideoMeta): MediaSource? {
     }
     val video = meta.formats.filter { it.direct && it.hasVideo && !it.hasAudio && it.vcodec.startsWith("avc1") && it.height in 1..480 }
         .maxByOrNull { it.height }
-    // Original-language track first (YouTube can also list dubbed / AI-dubbed audio)
+    // Original-language track first (some sites also list dubbed / AI-dubbed audio)
     val audio = meta.formats.filter { it.direct && it.hasAudio && !it.hasVideo && it.acodec.startsWith("mp4a") }
         .sortedWith(compareByDescending<Fm> { it.audioRank }.thenByDescending { it.tbr })
         .firstOrNull()
     if (video != null && audio != null) return MergingMediaSource(src(video), src(audio))
-    val muxed = meta.formats.filter { it.direct && it.hasVideo && it.hasAudio }.maxByOrNull { it.height }
-    return muxed?.let { src(it) }
+    val muxed = meta.formats.filter { it.direct && it.hasVideo && it.hasAudio && it.height <= 1080 }.maxByOrNull { it.height }
+        ?: meta.formats.filter { it.direct && it.hasVideo && it.hasAudio }.minByOrNull { it.height }
+    if (muxed != null) return src(muxed)
+    // Many sites (X, Twitch, news sites…) only stream HLS
+    val hls = meta.formats.filter { it.url != null && it.protocol.startsWith("m3u8") && it.hasVideo && it.height <= 720 }
+        .maxByOrNull { it.height }
+        ?: meta.formats.filter { it.url != null && it.protocol.startsWith("m3u8") && it.hasVideo }.minByOrNull { it.height }
+    return hls?.let { f ->
+        val ds = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(f.headers)
+        f.headers["User-Agent"]?.let { ds.setUserAgent(it) }
+        HlsMediaSource.Factory(ds).createMediaSource(MediaItem.fromUri(f.url!!))
+    }
 }
 
 /**
@@ -77,7 +88,7 @@ class PreviewState(val player: ExoPlayer) {
     }
 }
 
-/** Creates the player for [meta]; returns null if YouTube gave no playable stream. */
+/** Creates the player for [meta]; returns null if the site gave no playable stream. */
 @OptIn(UnstableApi::class)
 @Composable
 fun rememberPreview(meta: VideoMeta): PreviewState? {

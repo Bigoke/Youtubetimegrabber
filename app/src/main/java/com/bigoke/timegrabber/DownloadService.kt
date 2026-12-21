@@ -190,10 +190,10 @@ class DownloadService : Service() {
             Repo.update(job.id) {
                 it.copy(
                     status = Status.DONE, outputs = outputs, progress = 1f, finished = System.currentTimeMillis(),
-                    message = warning ?: "Saved to $where/YT Time Grabber",
+                    message = warning ?: "Saved to $where/Vid Time Grabber",
                 )
             }
-            notifyDone(job, true, warning ?: "Saved to $where/YT Time Grabber")
+            notifyDone(job, true, warning ?: "Saved to $where/Vid Time Grabber")
         } finally {
             jobDir.deleteRecursively()
             finishJob()
@@ -208,8 +208,9 @@ class DownloadService : Service() {
 
     private fun errorText(e: Exception): String {
         val lines = e.message?.lines()?.filter { it.isNotBlank() }.orEmpty()
-        return (lines.lastOrNull { it.contains("ERROR") } ?: lines.lastOrNull() ?: e.toString())
+        val raw = (lines.lastOrNull { it.contains("ERROR") } ?: lines.lastOrNull() ?: e.toString())
             .removePrefix("ERROR: ").take(220)
+        return Sites.explain(raw)
     }
 
     private fun isMetered(): Boolean {

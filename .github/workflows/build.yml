@@ -41,20 +41,23 @@ jobs:
           fi
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace -PytdlVersion="$YTDL" -PversionCode=${{ github.run_number }}
-          cp app/build/outputs/apk/release/app-release.apk YTTimeGrabber.apk
+          cp app/build/outputs/apk/release/app-release.apk VidTimeGrabber.apk
+          cp VidTimeGrabber.apk YTTimeGrabber.apk   # old name, keeps earlier links working
 
       - uses: actions/upload-artifact@v4
         with:
-          name: YTTimeGrabber
-          path: YTTimeGrabber.apk
+          name: VidTimeGrabber
+          path: VidTimeGrabber.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.0.${{ github.run_number }}
-          name: YT Time Grabber 3.0.${{ github.run_number }}
+          tag_name: v4.0.${{ github.run_number }}
+          name: Vid Time Grabber 4.0.${{ github.run_number }}
           make_latest: true
-          files: YTTimeGrabber.apk
+          files: |
+            VidTimeGrabber.apk
+            YTTimeGrabber.apk
           body: |
-            Install on your phone: download **YTTimeGrabber.apk** below and open it.
-            Always-latest link: https://github.com/${{ github.repository }}/releases/latest/download/YTTimeGrabber.apk
+            Install on your phone: download **VidTimeGrabber.apk** below and open it.
+            Always-latest link: https://github.com/${{ github.repository }}/releases/latest/download/VidTimeGrabber.apk

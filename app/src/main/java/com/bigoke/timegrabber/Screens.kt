@@ -180,7 +180,7 @@ fun GrabScreen(vm: MainViewModel, modifier: Modifier) {
                                 }
                                 Hint(
                                     if ((vm.vq.height ?: 9999) <= 1080) "H.264 MP4 — plays on every phone and app."
-                                    else "Above 1080p YouTube only offers VP9/AV1. Plays in most apps; use VLC if your gallery won't."
+                                    else "Above 1080p most sites only offer VP9/AV1. Plays in most apps; use VLC if your gallery won't."
                                 )
                             }
                             Mode.AUDIO -> {
@@ -194,7 +194,12 @@ fun GrabScreen(vm: MainViewModel, modifier: Modifier) {
                         }
                     }
                 }
-                if (vm.hasPlaylist) SwitchRow("Download whole playlist", vm.playlist, icon = Icons.Rounded.PlaylistPlay) { vm.playlist = it }
+                val count = vm.meta?.count ?: 1
+                if (vm.hasPlaylist) SwitchRow(
+                    if (count > 1) "Download all $count videos" else "Download whole playlist", vm.playlist,
+                    subtitle = if (count > 1) "This link holds several videos" else null,
+                    icon = Icons.Rounded.PlaylistPlay,
+                ) { vm.playlist = it }
             }
 
             Reveal(vm.error != null) {
@@ -229,7 +234,7 @@ private fun LinkBar(vm: MainViewModel) {
             TextField(
                 value = vm.url,
                 onValueChange = { vm.url = it; vm.meta = null },
-                placeholder = { Text("Paste a YouTube link") },
+                placeholder = { Text("Paste a video link") },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
                 colors = TextFieldDefaults.colors(
@@ -277,14 +282,31 @@ private fun Hero(vm: MainViewModel) {
             ) { Icon(Icons.Rounded.ContentCut, null, tint = cs.onPrimary, modifier = Modifier.size(30.dp)) }
             Text("Grab any moment.", style = MaterialTheme.typography.headlineMedium, color = cs.onPrimaryContainer)
             Text(
-                "Share a video from YouTube, or paste a link above. Download it whole, or cut out exactly the part you want.",
+                "Share a video from YouTube, Instagram, X, TikTok, Facebook and 1,000+ other sites — or paste a link above. Download it whole, or cut out exactly the part you want.",
                 style = MaterialTheme.typography.bodyMedium, color = cs.onPrimaryContainer.copy(alpha = 0.8f),
             )
             Spacer(Modifier.height(4.dp))
-            PButton(onClick = {
-                ctx.packageManager.getLaunchIntentForPackage("com.google.android.youtube")?.let { ctx.startActivity(it) }
-                    ?: run { vm.toast = "YouTube app not found" }
-            }, icon = Icons.Rounded.PlayCircle) { Text("Open YouTube") }
+            // Quick-open the video apps that are installed
+            val fx = rememberFx()
+            val installed = remember { Sites.all.filter { s -> s.pkg != null && ctx.packageManager.getLaunchIntentForPackage(s.pkg) != null } }
+            if (installed.isNotEmpty()) {
+                Text("Open an app, then tap Share → Vid Time Grabber", style = MaterialTheme.typography.labelMedium, color = cs.onPrimaryContainer.copy(alpha = 0.75f))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    installed.forEach { site ->
+                        val src = remember { MutableInteractionSource() }
+                        AssistChip(
+                            onClick = { fx.click(); ctx.packageManager.getLaunchIntentForPackage(site.pkg!!)?.let { ctx.startActivity(it) } },
+                            label = { Text(site.name) },
+                            leadingIcon = { Icon(Icons.Rounded.OpenInNew, null, Modifier.size(16.dp)) },
+                            modifier = Modifier.pressScale(src, 0.92f),
+                            interactionSource = src,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = AssistChipDefaults.assistChipColors(containerColor = cs.surface.copy(alpha = 0.6f)),
+                            border = null,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -329,6 +351,11 @@ private fun VideoCard(vm: MainViewModel, m: VideoMeta, pv: PreviewState?) {
                     Text(m.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val sub = listOfNotNull(m.uploader, m.durationSec?.let { TimeUtil.format(it) }).joinToString("  ·  ")
                     if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val site = m.site ?: Sites.nameFor(m.url)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                        if (site != null) Pill(site, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                        if (m.count > 1) Pill("${m.count} videos", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+                    }
                 }
                 PButton(
                     onClick = { vm.showPreview = !vm.showPreview },
@@ -508,7 +535,7 @@ fun QueueScreen(jobs: List<DownloadJob>, modifier: Modifier) {
     val ctx = LocalContext.current
     val list = jobs.filter { it.status != Status.DONE }.reversed()
     if (list.isEmpty()) {
-        Empty(modifier, Icons.Rounded.CloudDone, "All caught up", "Nothing is downloading. Share a video from YouTube or paste a link on the Grab tab.")
+        Empty(modifier, Icons.Rounded.CloudDone, "All caught up", "Nothing is downloading. Share a video from any app, or paste a link on the Grab tab.")
         return
     }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -777,11 +804,13 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier) {
                 }
             }
             Hint(
-                if (saveTo == SaveTo.MEDIA) "Videos → Movies, audio → Music, GIFs & stills → Pictures, each in a “YT Time Grabber” folder."
-                else "Everything goes to Downloads/YT Time Grabber."
+                if (saveTo == SaveTo.MEDIA) "Videos → Movies, audio → Music, GIFs & stills → Pictures, each in a “Vid Time Grabber” folder."
+                else "Everything goes to Downloads/Vid Time Grabber."
             )
             SwitchRow("Wi-Fi only", wifi, subtitle = "Queued downloads wait for Wi-Fi", icon = Icons.Rounded.Wifi) { wifi = it; Prefs.wifiOnly = it }
         }
+
+        SiteAccountsSection()
 
         Section("Download engine", Icons.Rounded.Bolt, subtitle = "yt-dlp ${version ?: "…"}") {
             if (status.isNotBlank()) Hint(status)
@@ -810,7 +839,7 @@ fun AboutCard() {
                 Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(110.dp))
             }
             Spacer(Modifier.height(4.dp))
-            Text("YT Time Grabber", style = MaterialTheme.typography.titleLarge)
+            Text("Vid Time Grabber", style = MaterialTheme.typography.titleLarge)
             Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             Spacer(Modifier.height(14.dp))
             HorizontalDivider(Modifier.fillMaxWidth(0.4f), color = cs.outlineVariant)
@@ -822,6 +851,97 @@ fun AboutCard() {
             Text("Designed & developed by", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             Text("Houtenhuiz Development Studio", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Text("© 2026 Houtenhuiz Development Studio. All rights reserved.", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+// ============================== SITE ACCOUNTS ==============================
+
+@Composable
+fun SiteAccountsSection() {
+    val fx = rememberFx()
+    var login by remember { mutableStateOf<Site?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    Section(
+        "Site accounts", Icons.Rounded.AccountCircle,
+        subtitle = "Sign in for private or age-restricted videos. Stays on this phone.",
+    ) {
+        Sites.loginSites.forEach { site ->
+            val signedIn = remember(refresh, site) { Sites.isSignedIn(site) }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).padding(vertical = 2.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(site.name, style = MaterialTheme.typography.bodyLarge)
+                    AnimatedContent(signedIn, label = "acct") { si ->
+                        Text(
+                            if (si) "Signed in" else "Not signed in",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (si) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (signedIn) {
+                    PButton(onClick = { Sites.signOut(site); refresh++ }, kind = BtnKind.TEXT, haptic = Haptic.TICK) { Text("Sign out") }
+                } else {
+                    PButton(onClick = { login = site }, kind = BtnKind.TONAL, icon = Icons.Rounded.Login, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Sign in") }
+                }
+            }
+        }
+        Hint("Most public videos work without signing in. Your login is handled by the site itself; the app only keeps the site's cookies on this phone so downloads can use them.")
+    }
+    login?.let { site ->
+        LoginDialog(site) {
+            login = null
+            refresh++
+            if (Sites.isSignedIn(site)) fx.confirm()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LoginDialog(site: Site, onDone: () -> Unit) {
+    var loading by remember { mutableStateOf(true) }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDone,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("Sign in to ${site.name}", style = MaterialTheme.typography.titleMedium)
+                            Text("Tap Done when you're signed in", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    navigationIcon = { PIconButton(Icons.Rounded.Close, "Close", onDone) },
+                    actions = { PButton(onClick = { android.webkit.CookieManager.getInstance().flush(); onDone() }, kind = BtnKind.TEXT, haptic = Haptic.CONFIRM) { Text("Done") } },
+                )
+            },
+        ) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { c ->
+                        android.webkit.WebView(c).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            // Look like the phone's normal browser so sites accept the sign-in
+                            settings.userAgentString = settings.userAgentString.replace("; wv", "")
+                            android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                            android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            webViewClient = object : android.webkit.WebViewClient() {
+                                override fun onPageFinished(view: android.webkit.WebView?, url: String?) { loading = false }
+                            }
+                            loadUrl(site.loginUrl!!)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
+            }
         }
     }
 }
