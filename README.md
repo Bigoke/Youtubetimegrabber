@@ -6,6 +6,7 @@ Android app that downloads videos or audio from YouTube, Instagram, X/Twitter, T
 
 ## Features
 - Share a video from any app → Vid Time Grabber, or paste a link
+- **Quick download**: Share → “Quick download Vid Time Grabber” downloads in the background with your last settings — no screen, you stay in the app you shared from
 - Video (Best, 4K … 360p, H.264 up to 1080p), Audio only (MP3 320/192/128, M4A), GIF
 - Clip mode with live preview: Set start / Set end, typed times, range slider, chapters, +15/30/60 s
 - Several parts per video, optionally joined into one file; precise or fast cuts

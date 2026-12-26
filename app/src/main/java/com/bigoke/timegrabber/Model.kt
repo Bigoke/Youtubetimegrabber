@@ -65,6 +65,7 @@ data class DownloadJob(
     val outputs: List<SavedFile> = emptyList(),
     val created: Long = System.currentTimeMillis(),
     val finished: Long = 0,
+    val needsInfo: Boolean = false,   // quick download: title/thumbnail still to fetch
 )
 
 // ---------- video info (from yt-dlp -J) ----------
@@ -167,7 +168,7 @@ object Json {
         put("id", j.id); put("url", j.url); put("title", j.title); put("thumb", j.thumb ?: "")
         put("dur", j.durationSec ?: -1.0)
         put("status", j.status.name); put("message", j.message); put("attempts", j.attempts)
-        put("created", j.created); put("finished", j.finished)
+        put("created", j.created); put("finished", j.finished); put("needsInfo", j.needsInfo)
         val o = j.opts
         put("opts", JSONObject().apply {
             put("mode", o.mode.name); put("vq", o.vq.name); put("af", o.af.name)
@@ -214,6 +215,7 @@ object Json {
             outputs = outs,
             created = o.optLong("created"),
             finished = o.optLong("finished"),
+            needsInfo = o.optBoolean("needsInfo", false),
         )
     }
 }

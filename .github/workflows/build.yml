@@ -52,8 +52,8 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.0.${{ github.run_number }}
-          name: Vid Time Grabber 4.0.${{ github.run_number }}
+          tag_name: v4.1.${{ github.run_number }}
+          name: Vid Time Grabber 4.1.${{ github.run_number }}
           make_latest: true
           files: |
             VidTimeGrabber.apk

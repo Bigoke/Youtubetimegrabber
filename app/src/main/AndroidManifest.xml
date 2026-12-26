@@ -34,6 +34,23 @@
             </intent-filter>
         </activity>
 
+        <!-- Second Share-menu entry: download straight away with the last-used settings, no screen -->
+        <activity
+            android:name=".QuickDownloadActivity"
+            android:exported="true"
+            android:label="@string/quick_download"
+            android:theme="@style/Theme.TimeGrabber.Invisible"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".DownloadService"
             android:exported="false"

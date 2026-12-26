@@ -96,10 +96,20 @@ class DownloadService : Service() {
         stopSelf()
     }
 
-    private suspend fun runJob(job: DownloadJob) {
+    private suspend fun runJob(jobIn: DownloadJob) {
+        var job = jobIn
         currentJobId = job.id
         cancelRequested = false
         Repo.update(job.id) { it.copy(status = Status.RUNNING, message = "Starting…", progress = -1f) }
+
+        // Quick downloads arrive with just a link: look up the real title & thumbnail first
+        if (job.needsInfo) {
+            notifyProgress(job.title, "Reading video info…", -1f, force = true)
+            runCatching { Engine.fetchInfo(this, job.url) }.getOrNull()?.let { m ->
+                Repo.update(job.id) { it.copy(title = m.title, thumb = m.thumb, durationSec = m.durationSec, needsInfo = false) }
+            }
+            job = Repo.get(job.id) ?: job
+        }
 
         val clips: List<Clip?> = job.opts.clips.ifEmpty { listOf(null) }
         val joining = job.opts.join && clips.size > 1 && job.opts.mode != Mode.GIF && !job.opts.playlist

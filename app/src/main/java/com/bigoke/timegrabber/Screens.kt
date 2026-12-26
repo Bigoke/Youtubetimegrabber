@@ -808,6 +808,22 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier) {
                 else "Everything goes to Downloads/Vid Time Grabber."
             )
             SwitchRow("Wi-Fi only", wifi, subtitle = "Queued downloads wait for Wi-Fi", icon = Icons.Rounded.Wifi) { wifi = it; Prefs.wifiOnly = it }
+            val qMode = if (Prefs.mode == Mode.GIF) Mode.VIDEO else Prefs.mode
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHigh).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Bolt, null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Quick download", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "In any app tap Share → “Quick download Vid Time Grabber”. It downloads the whole video in the background with your last choice: " +
+                            (if (qMode == Mode.AUDIO) Prefs.af.label else "Video ${Prefs.vq.label}") + ".",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
         SiteAccountsSection()
